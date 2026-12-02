@@ -177,7 +177,7 @@ SpriteRenderer:
   m_GlobalIlluminationMeshLod: 0
   m_SortingLayerID: 0
   m_SortingLayer: 0
-  m_SortingOrder: 11
+  m_SortingOrder: 8
   m_MaskInteraction: 0
   m_Sprite: {fileID: -712631045867808456, guid: b670ab75dde984907b8570040daa08c5, type: 3}
   m_Color: {r: 0.93207544, g: 0.59218895, b: 0.56100386, a: 1}
@@ -254,6 +254,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d9825409f59ff8e4c8b30c32908c38e9, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::MovingTrap
+  chanceToSpawn: 60
   speed: 5
   speedRotation: 200
   movingPoint:
