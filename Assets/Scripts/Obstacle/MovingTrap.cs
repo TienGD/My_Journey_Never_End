@@ -9,6 +9,12 @@ public class MovingTrap : Trap
 
     private int i;
 
+    protected override void Start()
+    {
+        base.Start();
+        transform.position = movingPoint[0].position;
+    }
+
     private void Update()
     {
         transform.position = Vector3.MoveTowards(transform.position, movingPoint[i].position, speed * Time.deltaTime);
