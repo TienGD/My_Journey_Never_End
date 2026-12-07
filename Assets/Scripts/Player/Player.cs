@@ -35,6 +35,7 @@ public class Player : MonoBehaviour
     private float defaultMilestoneIncreaser;
     private bool wallDetected;
     private bool isDead;
+    private readonly RaycastHit2D[] wallHits = new RaycastHit2D[4];
 
     private Animator anim;
     private Rigidbody2D rb;
@@ -52,6 +53,10 @@ public class Player : MonoBehaviour
     private void Awake()
     {
         rb = GetComponent<Rigidbody2D>();
+        if (rb != null)
+        {
+            rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
+        }
         anim = GetComponent<Animator>();
         col = GetComponent<CapsuleCollider2D>();
         sr = GetComponent<SpriteRenderer>();
@@ -59,8 +64,6 @@ public class Player : MonoBehaviour
         playerSlide = GetComponent<PlayerSlide>();
         playerLedgeClimb = GetComponent<PlayerLedgeClimb>();
         playerHealth = GetComponent<PlayerHealth>();
-
-        DontDestroyOnLoad(gameObject);
 
         if (whatIsGround.value == 0 && playerJump != null)
         {
@@ -86,12 +89,6 @@ public class Player : MonoBehaviour
     {
         if (isKnock || isDead)
         {
-            return;
-        }
-
-        if (Keyboard.current != null && Keyboard.current.dKey.wasPressedThisFrame)
-        {
-            StartCoroutine(DieRoutine());
             return;
         }
 
@@ -174,16 +171,39 @@ public class Player : MonoBehaviour
             return;
         }
 
-        GetWallCheckBox(col, out Vector2 boxCenter, out Vector2 boxSize);
-        wallDetected = Physics2D.OverlapBox(boxCenter, boxSize, 0f, whatIsGround);
+        GetWallCheckCast(col, out Vector2 castOrigin, out Vector2 castSize, out float castDistance);
+        ContactFilter2D wallFilter = new ContactFilter2D();
+        wallFilter.SetLayerMask(whatIsGround);
+        wallFilter.useTriggers = false;
+
+        int hitCount = Physics2D.BoxCast(castOrigin, castSize, 0f, Vector2.right, wallFilter, wallHits, castDistance);
+
+        wallDetected = false;
+        for (int i = 0; i < hitCount; i++)
+        {
+            RaycastHit2D hit = wallHits[i];
+            // Chỉ tính là đâm tường khi quét trúng bề mặt dựng đứng chắn trước mặt (normal hướng ngược sang trái)
+            if (hit.collider != null && hit.distance > 0f && hit.normal.x < -0.7f)
+            {
+                wallDetected = true;
+                break;
+            }
+        }
     }
 
-    private void GetWallCheckBox(CapsuleCollider2D capsule, out Vector2 boxCenter, out Vector2 boxSize)
+    private void GetWallCheckCast(CapsuleCollider2D capsule, out Vector2 castOrigin, out Vector2 castSize, out float castDistance)
     {
-        boxSize = new Vector2(wallCheckWidth, capsule.size.y * wallCheckHeightRatio);
-        float frontEdgeX = transform.position.x + capsule.offset.x + (capsule.size.x * 0.5f);
-        float centerY = transform.position.y + capsule.offset.y;
-        boxCenter = new Vector2(frontEdgeX + (wallCheckWidth * 0.5f), centerY);
+        float boxWidth = capsule.size.x * 0.5f;
+        float boxHeight = capsule.size.y * wallCheckHeightRatio;
+        castSize = new Vector2(boxWidth, boxHeight);
+
+        float centerX = transform.position.x + capsule.offset.x;
+        // Nâng nhẹ tâm hộp quét lên phần thân trên để tránh quệt sát đế giày vào mặt đất
+        float centerY = transform.position.y + capsule.offset.y + (capsule.size.y * 0.1f);
+        castOrigin = new Vector2(centerX, centerY);
+
+        // Quét từ giữa thân ra vượt quá mép trước Collider một khoảng wallCheckWidth
+        castDistance = (capsule.size.x * 0.25f) + wallCheckWidth;
     }
 
     public void KnockBack(int damage = 1)
@@ -264,9 +284,13 @@ public class Player : MonoBehaviour
         CapsuleCollider2D capsule = col != null ? col : GetComponent<CapsuleCollider2D>();
         if (capsule == null) return;
 
-        GetWallCheckBox(capsule, out Vector2 boxCenter, out Vector2 boxSize);
+        GetWallCheckCast(capsule, out Vector2 castOrigin, out Vector2 castSize, out float castDistance);
+        float frontEdgeX = castOrigin.x + (castSize.x * 0.5f) + castDistance - (wallCheckWidth * 0.5f);
+        Vector2 gizmoCenter = new Vector2(frontEdgeX, castOrigin.y);
+        Vector2 gizmoSize = new Vector2(wallCheckWidth, castSize.y);
+
         Gizmos.color = Color.red;
-        Gizmos.DrawWireCube(boxCenter, boxSize);
+        Gizmos.DrawWireCube(gizmoCenter, gizmoSize);
     }
     #endregion
 }
