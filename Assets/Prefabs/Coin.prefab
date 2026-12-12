@@ -11,7 +11,7 @@ GameObject:
   - component: {fileID: 7079188609205389446}
   - component: {fileID: 8642521461641538626}
   - component: {fileID: 2621082083861590449}
-  - component: {fileID: 6019792671195945157}
+  - component: {fileID: 8772980409003004357}
   m_Layer: 0
   m_Name: Coin
   m_TagString: Untagged
@@ -81,10 +81,10 @@ SpriteRenderer:
   m_GlobalIlluminationMeshLod: 0
   m_SortingLayerID: 0
   m_SortingLayer: 0
-  m_SortingOrder: 10
+  m_SortingOrder: 9
   m_MaskInteraction: 0
-  m_Sprite: {fileID: 10913, guid: 0000000000000000f000000000000000, type: 0}
-  m_Color: {r: 0.94716984, g: 0.8728304, b: 0.03395501, a: 1}
+  m_Sprite: {fileID: -3338749442709606003, guid: 10399cc3fff9f82448f4b6b7d5443e54, type: 3}
+  m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
@@ -105,8 +105,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a2980e93cba2c9145bbc2e6e80c540b2, type: 3}
   m_Name: 
   m_EditorClassIdentifier: '::'
---- !u!61 &6019792671195945157
-BoxCollider2D:
+--- !u!58 &8772980409003004357
+CircleCollider2D:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
@@ -139,15 +139,5 @@ BoxCollider2D:
   m_UsedByEffector: 0
   m_CompositeOperation: 0
   m_CompositeOrder: 0
-  m_Offset: {x: 0.0011919364, y: 0.0015293024}
-  m_SpriteTilingProperty:
-    border: {x: 0, y: 0, z: 0, w: 0}
-    pivot: {x: 0.5, y: 0.5}
-    oldSize: {x: 0.2, y: 0.2}
-    newSize: {x: 0.2, y: 0.2}
-    adaptiveTilingThreshold: 0.5
-    drawMode: 0
-    adaptiveTiling: 0
-  m_AutoTiling: 0
-  m_Size: {x: 0.23366682, y: 0.23991308}
-  m_EdgeRadius: 0
+  m_Offset: {x: 0, y: 0}
+  m_Radius: 0.15588236

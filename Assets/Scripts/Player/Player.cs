@@ -1,11 +1,24 @@
-using System.Collections;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
-public class Player : MonoBehaviour
+/// <summary>
+/// Bộ điều phối trung tâm (Mediator / Context) của Player:
+/// - Sở hữu máy trạng thái chuyển động (Locomotion FSM: Idle, Run, Air, Slide, Climb, Knocked, Dead).
+/// - Là đầu mối duy nhất chạy Update/FixedUpdate, đọc Input, cập nhật Animator và quản lý tốc độ / Floating Origin.
+/// - Mở sẵn cổng AllowsAttack để trục Combat (Giai đoạn 6) chạy song song mà không ngắt animation chạy.
+/// </summary>
+[DefaultExecutionOrder(-50)]
+public class Player : MonoBehaviour, IDamageable
 {
-    #region Fields & Properties
-    private static readonly int IsRunningHash = Animator.StringToHash("isRunning");
+    #region Singleton
+    public static Player Instance { get; private set; }
+    #endregion
+
+    #region Serialized Fields
+    [Header("Locomotion State Machine")]
+    [Tooltip("Trạng thái chuyển động hiện tại (hiển thị trực tiếp khi chạy game để theo dõi).")]
+    [SerializeField] private string currentStateName;
+    [Tooltip("Cho phép nhân vật vừa trượt (Slide) vừa vung đòn chém khi lắp hệ thống Combat.")]
+    [SerializeField] private bool allowAttackWhileSliding;
 
     [Header("Movement & Speed")]
     [SerializeField] private bool isRunBegun;
@@ -26,122 +39,242 @@ public class Player : MonoBehaviour
     [SerializeField] private float wallCheckWidth = 0.08f;
     [SerializeField, Range(0.2f, 0.9f)] private float wallCheckHeightRatio = 0.6f;
     [SerializeField] private LayerMask whatIsGround;
+    #endregion
 
-    [Header("Input Information")]
-    [SerializeField] private InputAction runAction;
-
+    #region Private Runtime State
+    private float initialStartX;
+    private Vector3 initialStartPosition;
+    private float accumulatedOriginShift;
     private float defaultSpeed;
     private float speedMilestone;
     private float defaultMilestoneIncreaser;
     private bool wallDetected;
     private bool isDead;
+    private SpriteRenderer[] visualRenderers;
+    private Color[] baseRendererColors;
+
+    private ContactFilter2D wallFilter;
     private readonly RaycastHit2D[] wallHits = new RaycastHit2D[4];
 
-    private Animator anim;
     private Rigidbody2D rb;
     private CapsuleCollider2D col;
-    private PlayerJump playerJump;
-    private PlayerSlide playerSlide;
-    private PlayerLedgeClimb playerLedgeClimb;
-    private PlayerHealth playerHealth;
+    private Unity.Cinemachine.CinemachineCamera cachedVcam;
+    private float initialCameraWorldY;
+    private bool hasInitialCameraY;
+    private float groundedBaselineY;
+    private bool hasGroundedBaselineY;
+    private float pendingLightRevealTimer;
+    #endregion
+
+    #region Sub-Components & State Machine Properties
+    public PlayerInputHandler Input { get; private set; }
+    public PlayerAnimator Animator { get; private set; }
+    public PlayerJump Jump { get; private set; }
+    public PlayerSlide Slide { get; private set; }
+    public PlayerLedgeClimb LedgeClimb { get; private set; }
+    public PlayerDropPlatform DropPlatform { get; private set; }
+    public PlayerHealth Health { get; private set; }
+    public PlayerCombat Combat { get; private set; }
+
+    public PlayerLocomotionMachine Locomotion { get; private set; }
+    public PlayerIdleState IdleState { get; private set; }
+    public PlayerRunState RunState { get; private set; }
+    public PlayerAirState AirState { get; private set; }
+    public PlayerSlideState SlideState { get; private set; }
+    public PlayerClimbState ClimbState { get; private set; }
+    public PlayerKnockedState KnockedState { get; private set; }
+    public PlayerDeadState DeadState { get; private set; }
 
     public bool WallDetected { get => wallDetected; set => wallDetected = value; }
     public bool IsRunBegun { get => isRunBegun; private set => isRunBegun = value; }
+    public bool IsGrounded => Jump != null && Jump.IsGrounded;
+    public bool IsKnocked => isKnock;
+    public bool IsDead => isDead;
+    public bool IsAlive => !isDead && (Health == null || !Health.IsDead);
+    public bool AllowAttackWhileSliding => allowAttackWhileSliding;
+    public bool AllowsAttack => Locomotion != null && Locomotion.AllowsAttack;
+    public float MoveSpeed => moveSpeed;
+    public float DefaultSpeed => defaultSpeed > 0.001f ? defaultSpeed : moveSpeed;
+    public float MaxSpeed => maxSpeed > 0.001f ? maxSpeed : DefaultSpeed;
+    public float SpeedScaleRatio => DefaultSpeed > 0.001f ? Mathf.Max(1f, moveSpeed / DefaultSpeed) : 1f;
+    public float SpeedProgress01 => MaxSpeed > DefaultSpeed + 0.001f
+        ? Mathf.Clamp01((moveSpeed - DefaultSpeed) / (MaxSpeed - DefaultSpeed))
+        : 0f;
+    public Vector2 KnockbackDirection => knockbackDirection;
+
+    /// <summary>
+    /// Tổng quãng đường thực tế nhân vật đã chạy (luôn chính xác ngay cả sau khi Floating Origin dịch gốc toạ độ).
+    /// </summary>
+    public float TotalDistanceRun => Mathf.Max(0f, accumulatedOriginShift + (transform.position.x - initialStartX));
     #endregion
 
     #region Unity Lifecycle
     private void Awake()
     {
+        Instance = this;
+
         rb = GetComponent<Rigidbody2D>();
         if (rb != null)
         {
             rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
         }
-        anim = GetComponent<Animator>();
-        col = GetComponent<CapsuleCollider2D>();
-        sr = GetComponent<SpriteRenderer>();
-        playerJump = GetComponent<PlayerJump>();
-        playerSlide = GetComponent<PlayerSlide>();
-        playerLedgeClimb = GetComponent<PlayerLedgeClimb>();
-        playerHealth = GetComponent<PlayerHealth>();
 
-        if (whatIsGround.value == 0 && playerJump != null)
+        Input = TryGetComponent(out PlayerInputHandler existingInput)
+            ? existingInput
+            : gameObject.AddComponent<PlayerInputHandler>();
+        Animator = PlayerAnimator.GetOrAdd(gameObject);
+
+        col = GetComponent<CapsuleCollider2D>();
+        CacheVisualRenderers();
+
+        Jump = GetComponent<PlayerJump>();
+        Slide = GetComponent<PlayerSlide>();
+        LedgeClimb = GetComponent<PlayerLedgeClimb>();
+        DropPlatform = GetComponent<PlayerDropPlatform>();
+        Health = GetComponent<PlayerHealth>();
+        Combat = TryGetComponent(out PlayerCombat existingCombat)
+            ? existingCombat
+            : gameObject.AddComponent<PlayerCombat>();
+
+        if (whatIsGround.value == 0 && Jump != null)
         {
-            whatIsGround = playerJump.whatIsGround;
+            whatIsGround = Jump.whatIsGround;
         }
 
-        speedMilestone = milestoneIncreaser;
+        wallFilter = new ContactFilter2D();
+        wallFilter.SetLayerMask(whatIsGround);
+        wallFilter.useTriggers = false;
+
+        initialStartX = transform.position.x;
+        initialStartPosition = transform.position;
         defaultSpeed = moveSpeed;
         defaultMilestoneIncreaser = milestoneIncreaser;
+        speedMilestone = transform.position.x + milestoneIncreaser;
+
+        InitializeStateMachine();
     }
 
-    private void OnEnable()
+    private void Start()
     {
-        runAction?.Enable();
+        cachedVcam = FindAnyObjectByType<Unity.Cinemachine.CinemachineCamera>();
+        if (cachedVcam != null)
+        {
+            initialCameraWorldY = cachedVcam.transform.position.y;
+            hasInitialCameraY = true;
+        }
+
+        if (Locomotion.CurrentState == null)
+        {
+            Jump?.CheckGround();
+            PlayerLocomotionState startState = isRunBegun
+                ? (IsGrounded ? RunState : AirState)
+                : IdleState;
+            Locomotion.Initialize(startState);
+        }
+
+        currentStateName = Locomotion.CurrentStateName;
+
+        if (GameManager.PendingLightAppear)
+        {
+            GameManager.PendingLightAppear = false;
+            TriggerSpawnLightAppear();
+        }
     }
 
-    private void OnDisable()
+    private void TriggerSpawnLightAppear()
     {
-        runAction?.Disable();
+        SetBodyVisualVisible(false);
+        pendingLightRevealTimer = 0.045f;
+        Animator?.PlayLightFlash();
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            Instance = null;
+        }
     }
 
     private void Update()
     {
-        if (isKnock || isDead)
+        if (pendingLightRevealTimer > 0f)
         {
-            return;
+            pendingLightRevealTimer -= Time.deltaTime;
+            if (pendingLightRevealTimer <= 0f)
+            {
+                pendingLightRevealTimer = 0f;
+                SetBodyVisualVisible(true);
+            }
         }
 
-        if (playerLedgeClimb != null)
+        Jump?.CheckGround();
+        if (!hasGroundedBaselineY && IsGrounded)
         {
-            playerLedgeClimb.CheckAndTriggerLedgeClimb();
+            groundedBaselineY = transform.position.y;
+            hasGroundedBaselineY = true;
         }
-
-        // Khi đang trèo tường thì nhường quyền di chuyển cho PlayerLedgeClimb
-        bool isClimbing = playerLedgeClimb != null && playerLedgeClimb.IsClimbing;
-
-        CheckWallCollision(isClimbing);
-
-        if (wallDetected)
-        {
-            KnockBack();
-            ResetSpeed();
-            return;
-        }
-
-        CheckInput();
-
-        if (IsRunBegun && !isClimbing)
-        {
-            UpdateRunningVelocity();
-        }
-
-        UpdateSpeedMilestone();
+        Locomotion.Tick();
+        Combat?.TickCombat(Time.deltaTime);
+        currentStateName = Locomotion.CurrentStateName;
         UpdateAnimator();
+    }
+
+    private void FixedUpdate()
+    {
+        Locomotion.FixedTick();
     }
     #endregion
 
-    #region Movement & Speed
-    private void CheckInput()
+    #region State Machine Setup
+    private void InitializeStateMachine()
     {
-        if (runAction != null && runAction.WasPressedThisFrame())
+        Locomotion = new PlayerLocomotionMachine();
+        IdleState = new PlayerIdleState(this, Locomotion);
+        RunState = new PlayerRunState(this, Locomotion);
+        AirState = new PlayerAirState(this, Locomotion);
+        SlideState = new PlayerSlideState(this, Locomotion);
+        ClimbState = new PlayerClimbState(this, Locomotion);
+        KnockedState = new PlayerKnockedState(this, Locomotion);
+        DeadState = new PlayerDeadState(this, Locomotion);
+    }
+    #endregion
+
+    #region Movement, Speed & Floating Origin
+    public void BeginRun()
+    {
+        bool wasRunBegun = IsRunBegun;
+        IsRunBegun = true;
+
+        // Lần nhấn đầu tiên dùng để khởi động chạy -> xoá buffer nhảy trùng phím Space/Tap để không tự nhảy ngay frame đầu
+        if (!wasRunBegun)
         {
-            IsRunBegun = true;
+            Input?.ClearAllBuffers();
         }
+
+        ApplyRunningVelocity();
     }
 
-    private void UpdateRunningVelocity()
+    public void ApplyRunningVelocity()
     {
-        float currentSpeed = (playerSlide != null && playerSlide.IsSliding)
-            ? playerSlide.SlideSpeed
+        if (rb == null) return;
+
+        float currentSpeed = (Slide != null && Slide.IsSliding)
+            ? Slide.GetSlideSpeed(moveSpeed)
             : moveSpeed;
 
         rb.linearVelocity = new Vector2(currentSpeed, rb.linearVelocity.y);
     }
 
-    private void UpdateSpeedMilestone()
+    public void SetVelocity(Vector2 velocity)
     {
-        if (moveSpeed >= maxSpeed)
+        if (rb == null) return;
+        rb.linearVelocity = velocity;
+    }
+
+    public void UpdateSpeedMilestone()
+    {
+        if (moveSpeed >= maxSpeed || milestoneIncreaser <= 0f)
         {
             return;
         }
@@ -154,27 +287,36 @@ public class Player : MonoBehaviour
         }
     }
 
-    private void ResetSpeed()
+    public void ResetSpeed()
     {
         moveSpeed = defaultSpeed;
         milestoneIncreaser = defaultMilestoneIncreaser;
         speedMilestone = transform.position.x + defaultMilestoneIncreaser;
     }
+
+    /// <summary>
+    /// Dịch toạ độ X của nhân vật và mốc tăng tốc khi LevelGenerator kích hoạt Floating Origin.
+    /// </summary>
+    public void ShiftWorldX(float deltaX)
+    {
+        transform.position += new Vector3(deltaX, 0f, 0f);
+        initialStartPosition += new Vector3(deltaX, 0f, 0f);
+        speedMilestone += deltaX;
+        accumulatedOriginShift -= deltaX;
+    }
     #endregion
 
-    #region Collision, Knockback & Death
-    private void CheckWallCollision(bool isClimbing)
+    #region Wall Check, Hit Reaction & Death
+    public bool CheckWallCollision()
     {
-        if (isClimbing || col == null || !col.enabled)
+        if (col == null || !col.enabled)
         {
             wallDetected = false;
-            return;
+            return false;
         }
 
         GetWallCheckCast(col, out Vector2 castOrigin, out Vector2 castSize, out float castDistance);
-        ContactFilter2D wallFilter = new ContactFilter2D();
         wallFilter.SetLayerMask(whatIsGround);
-        wallFilter.useTriggers = false;
 
         int hitCount = Physics2D.BoxCast(castOrigin, castSize, 0f, Vector2.right, wallFilter, wallHits, castDistance);
 
@@ -182,13 +324,17 @@ public class Player : MonoBehaviour
         for (int i = 0; i < hitCount; i++)
         {
             RaycastHit2D hit = wallHits[i];
+            if (hit.collider == null || hit.collider.usedByEffector) continue;
+
             // Chỉ tính là đâm tường khi quét trúng bề mặt dựng đứng chắn trước mặt (normal hướng ngược sang trái)
-            if (hit.collider != null && hit.distance > 0f && hit.normal.x < -0.7f)
+            if (hit.distance > 0f && hit.normal.x < -0.7f)
             {
                 wallDetected = true;
                 break;
             }
         }
+
+        return wallDetected;
     }
 
     private void GetWallCheckCast(CapsuleCollider2D capsule, out Vector2 castOrigin, out Vector2 castSize, out float castDistance)
@@ -206,76 +352,239 @@ public class Player : MonoBehaviour
         castDistance = (capsule.size.x * 0.25f) + wallCheckWidth;
     }
 
+    /// <summary>Triển khai giao diện IDamageable dùng chung cho toàn bộ hệ thống chiến đấu.</summary>
+    public bool TakeDamage(in DamageInfo damageInfo)
+    {
+        if (!canBeKnock || isDead)
+        {
+            return false;
+        }
+
+        KnockBack(damageInfo.Amount);
+        return true;
+    }
+
+    /// <summary>Nhận sát thương và phản ứng bị đánh văng.</summary>
+    public void TakeHit(int damage = 1)
+    {
+        KnockBack(damage);
+    }
+
+    /// <summary>Giữ tương thích ngược cho Enemy, Trap và va chạm tường hiện tại.</summary>
     public void KnockBack(int damage = 1)
     {
-        // Nếu đang bất tử (nhấp nháy) hoặc đã chết thì bỏ qua, không trừ máu
         if (!canBeKnock || isDead)
         {
             return;
         }
+
+        Animator?.SetKnocked(true);
+        Combat?.Interrupt();
+        Input?.ClearAllBuffers();
         ResetSpeed();
-        if (playerHealth != null)
+
+        if (Health != null)
         {
-            playerHealth.TakeDamage(damage);
-            if (playerHealth.IsDead)
+            Health.TakeDamage(damage);
+            if (Health.IsDead)
             {
-                StartCoroutine(DieRoutine());
+                Locomotion.ChangeState(DeadState);
+                return;
             }
         }
-        isKnock = true;
-        rb.linearVelocity = knockbackDirection;
-        StartCoroutine(KnockbackAndInvincibilityRoutine());
+
+        Locomotion.ChangeState(KnockedState);
     }
 
-    private IEnumerator KnockbackAndInvincibilityRoutine()
+    public void SetKnockFlags(bool knocked, bool canBeKnocked)
     {
-        Color originalColor = sr.color;
-        Color darkenColor = new Color(originalColor.r, originalColor.g, originalColor.b, 0.5f);
-
-        canBeKnock = false;
-
-        sr.color = darkenColor;
-        yield return new WaitForSeconds(0.1f);
-        sr.color = originalColor;
-        yield return new WaitForSeconds(0.1f);
-
-        sr.color = darkenColor;
-        yield return new WaitForSeconds(0.25f);
-        sr.color = originalColor;
-        yield return new WaitForSeconds(0.25f);
-
-        sr.color = darkenColor;
-        yield return new WaitForSeconds(0.35f);
-        sr.color = originalColor;
-        yield return new WaitForSeconds(0.3f);
-
-        sr.color = originalColor;
-        isKnock = false;
-        canBeKnock = true;
+        isKnock = knocked;
+        canBeKnock = canBeKnocked;
     }
 
-    private IEnumerator DieRoutine()
+    public void SetDeadFlag(bool dead)
     {
-        isDead = true;
-        yield return new WaitForSeconds(1f);
-        Debug.Log("Player is dead");
-        rb.linearVelocity = Vector2.zero;
+        isDead = dead;
+    }
 
-        yield return new WaitForSeconds(1f);
+    public void CacheVisualRenderers()
+    {
+        SpriteRenderer[] allRenderers = GetComponentsInChildren<SpriteRenderer>(true);
+        int count = 0;
+        for (int i = 0; i < allRenderers.Length; i++)
+        {
+            if (allRenderers[i] != null && allRenderers[i].gameObject.name == "LightVFX") continue;
+            count++;
+        }
 
-        GameManager.instance.RestartLevel();
+        visualRenderers = new SpriteRenderer[count];
+        baseRendererColors = new Color[count];
+        int idx = 0;
+        for (int i = 0; i < allRenderers.Length; i++)
+        {
+            if (allRenderers[i] == null || allRenderers[i].gameObject.name == "LightVFX") continue;
+            visualRenderers[idx] = allRenderers[i];
+            baseRendererColors[idx] = allRenderers[i].color;
+            idx++;
+        }
+
+        if (sr == null && visualRenderers.Length > 0)
+        {
+            sr = visualRenderers[0];
+        }
+    }
+
+    public void SetBodyVisualVisible(bool visible)
+    {
+        if (visualRenderers == null || visualRenderers.Length == 0)
+        {
+            CacheVisualRenderers();
+        }
+
+        for (int i = 0; i < visualRenderers.Length; i++)
+        {
+            if (visualRenderers[i] != null && visualRenderers[i].gameObject.name != "SlashVFX")
+            {
+                visualRenderers[i].enabled = visible;
+            }
+        }
+    }
+
+    public void SetPhysicsFrozenForTeleport(bool frozen)
+    {
+        if (col != null)
+        {
+            col.enabled = !frozen;
+        }
+
+        if (rb != null)
+        {
+            if (frozen)
+            {
+                rb.linearVelocity = Vector2.zero;
+                rb.simulated = false;
+            }
+            else
+            {
+                rb.simulated = true;
+                rb.linearVelocity = Vector2.zero;
+            }
+        }
+    }
+
+    public void TeleportToLevelStartPoint()
+    {
+        Vector3 oldPos = transform.position;
+        Vector3 targetPos = initialStartPosition;
+
+        if (LevelGenerator.Instance != null
+            && LevelGenerator.Instance.TryGetCurrentPartStartPoint(oldPos.x, whatIsGround, out Vector3 partStart, out bool foundGround, out float groundSurfaceY))
+        {
+            targetPos = partStart;
+            if (foundGround)
+            {
+                // Bù đúng khoảng hở đáy CapsuleCollider2D (offset.y - size.y * 0.5) để Player chạm đất ngay lập tức,
+                // không bị đặt lơ lửng +0.45u khiến DeadZone của Cinemachine giữ camera lệch lên trên.
+                float colliderBottomLocalY = col != null ? (col.offset.y - col.size.y * 0.5f) : 0f;
+                targetPos.y = groundSurfaceY - colliderBottomLocalY + 0.01f;
+            }
+        }
+
+        float deltaX = targetPos.x - oldPos.x;
+        accumulatedOriginShift -= deltaX;
+
+        transform.position = targetPos;
+        isRunning = false;
+        Animator?.SetRunning(false);
+        if (rb != null)
+        {
+            rb.linearVelocity = Vector2.zero;
+        }
+
+        speedMilestone = targetPos.x + defaultMilestoneIncreaser;
+        Physics2D.SyncTransforms();
+
+        // Giải pháp 1: Chỉ dịch chuyển Camera theo trục X và khóa cao độ Y về đúng cao độ chuẩn đầu trận
+        // (cộng thêm chênh lệch độ cao nếu StartPoint của LevelPart nằm ở cao độ khác) để không bị lệch lên/xuống.
+        if (cachedVcam == null)
+        {
+            cachedVcam = FindAnyObjectByType<Unity.Cinemachine.CinemachineCamera>();
+        }
+        if (cachedVcam != null)
+        {
+            float baseCamY = hasInitialCameraY ? initialCameraWorldY : cachedVcam.transform.position.y;
+            float heightDelta = hasGroundedBaselineY ? (targetPos.y - groundedBaselineY) : 0f;
+            float desiredCamY = baseCamY + heightDelta;
+            float camDeltaY = desiredCamY - cachedVcam.transform.position.y;
+
+            Unity.Cinemachine.CinemachineCore.OnTargetObjectWarped(
+                transform,
+                new Vector3(deltaX, camDeltaY, 0f));
+        }
+
+        Jump?.CheckGround();
+    }
+
+    public void SetFlashDimmed(bool dimmed)
+    {
+        if (visualRenderers == null || visualRenderers.Length == 0)
+        {
+            CacheVisualRenderers();
+        }
+
+        for (int i = 0; i < visualRenderers.Length; i++)
+        {
+            SpriteRenderer rendererItem = visualRenderers[i];
+            if (rendererItem == null) continue;
+
+            Color baseCol = baseRendererColors[i];
+            float targetAlpha = dimmed ? 0.5f : baseCol.a;
+            rendererItem.color = new Color(baseCol.r, baseCol.g, baseCol.b, targetAlpha);
+        }
+    }
+
+    public void CompleteDeathAndRestart()
+    {
         IsRunBegun = false;
         isRunning = false;
+
+        if (GameManager.instance != null)
+        {
+            GameManager.instance.HandlePlayerDeath();
+        }
+    }
+
+    public void ForceStopForGameOver()
+    {
+        isDead = true;
+        IsRunBegun = false;
+        isRunning = false;
+        Combat?.Interrupt();
+        Input?.ClearAllBuffers();
+        SetPhysicsFrozenForTeleport(true);
     }
     #endregion
 
     #region Animation & Gizmos
     private void UpdateAnimator()
     {
-        isRunning = Mathf.Abs(rb.linearVelocity.x) > 0.01f;
-        if (anim != null)
+        if (Animator == null) return;
+
+        if (!isKnock && !isDead)
         {
-            anim.SetBool(IsRunningHash, isRunning);
+            isRunning = rb != null && Mathf.Abs(rb.linearVelocity.x) > 0.01f;
+        }
+        else if (isDead)
+        {
+            isRunning = false;
+        }
+
+        Animator.SetRunning(isRunning);
+
+        if (Jump != null)
+        {
+            Animator.SetGrounded(Jump.IsGrounded);
+            Animator.SetYVelocity(Jump.VerticalVelocity);
         }
     }
 

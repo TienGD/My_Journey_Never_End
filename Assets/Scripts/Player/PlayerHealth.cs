@@ -1,7 +1,10 @@
+using System;
 using UnityEngine;
 
 public class PlayerHealth : MonoBehaviour
 {
+    public event Action<int, int> HealthChanged;
+
     #region Fields & Properties
     [Header("Health Settings")]
     [Tooltip("Lượng máu tối đa của nhân vật")]
@@ -17,6 +20,7 @@ public class PlayerHealth : MonoBehaviour
     private void Awake()
     {
         currentHealth = maxHealth;
+        HealthChanged?.Invoke(currentHealth, maxHealth);
     }
     #endregion
     #region Health Logic (Damage, Heal, Reset)
@@ -35,6 +39,7 @@ public class PlayerHealth : MonoBehaviour
         {
             Debug.Log("[PlayerHealth] Nhân vật đã hết máu!");
         }
+        HealthChanged?.Invoke(currentHealth, maxHealth);
         return true;
     }
 
@@ -65,6 +70,7 @@ public class PlayerHealth : MonoBehaviour
     {
         currentHealth = maxHealth;
         Debug.Log($"[PlayerHealth] Đã hồi phục toàn bộ máu: {currentHealth}/{maxHealth}");
+        HealthChanged?.Invoke(currentHealth, maxHealth);
     }
     #endregion
 }

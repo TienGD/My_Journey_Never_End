@@ -1,5 +1,6 @@
 using UnityEngine;
 
+[DefaultExecutionOrder(1000)]
 public class TriggerDeadZone : MonoBehaviour
 {
     [SerializeField] private Transform targetToFollow;
@@ -16,16 +17,24 @@ public class TriggerDeadZone : MonoBehaviour
     {
         if (targetToFollow != null)
         {
-            // Bám theo trục X của Camera nhưng giữ cố định độ cao Y dưới đáy vực
+            // Bám theo trục X của Camera ngay sau nhịp cập nhật của CinemachineBrain
             transform.position = new Vector3(targetToFollow.position.x, transform.position.y, transform.position.z);
         }
     }
 
     protected virtual void OnTriggerEnter2D(Collider2D collision)
     {
-        if (collision.TryGetComponent(out Player _))
+        Player player = collision.GetComponent<Player>() ?? collision.GetComponentInParent<Player>();
+        if (player == null && !collision.CompareTag("Player")) return;
+
+        if (player != null)
         {
-            GameManager.instance.RestartLevel();
+            player.ForceStopForGameOver();
+        }
+
+        if (GameManager.instance != null)
+        {
+            GameManager.instance.HandlePlayerDeath();
         }
     }
 }

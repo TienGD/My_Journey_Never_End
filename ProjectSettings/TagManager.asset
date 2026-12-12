@@ -8,6 +8,7 @@ TagManager:
   - Ground
   - Enemy
   - Audio
+  - Trap
   layers:
   - Default
   - TransparentFX
@@ -17,8 +18,8 @@ TagManager:
   - UI
   - Enemy
   - Ground
-  - 
-  - 
+  - OneWayPlatform
+  - Trap
   - 
   - 
   - 

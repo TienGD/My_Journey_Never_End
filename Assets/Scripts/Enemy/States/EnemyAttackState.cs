@@ -2,8 +2,9 @@ using UnityEngine;
 
 public class EnemyAttackState : EnemyState
 {
-    private float attackTimer;
     private float damageTimer;
+    private float recoveryTimer;
+    private float recoveryAnimSpeed;
     private bool hasDealtDamage;
 
     public EnemyAttackState(
@@ -17,32 +18,44 @@ public class EnemyAttackState : EnemyState
     {
         base.Enter();
 
-        attackTimer = enemy.AttackDuration;
-        damageTimer = enemy.AttackDelay;
+        enemy.GetEffectiveAttackTiming(
+            out damageTimer,
+            out recoveryTimer,
+            out float windupAnimSpeed,
+            out recoveryAnimSpeed);
         hasDealtDamage = false;
 
-        if (enemy.Anim.runtimeAnimatorController != null)
-        {
-            enemy.Anim.SetBool("isAttacking", true);
-        }
+        enemy.SetAnimatorSpeed(windupAnimSpeed);
+        enemy.SetAttackingAnimation(true);
     }
 
     public override void Update()
     {
         base.Update();
 
-        attackTimer -= Time.deltaTime;
-        damageTimer -= Time.deltaTime;
-
-        // Đủ thời gian vung đòn và chưa gây sát thương trong lượt này -> Đánh!
-        if (!hasDealtDamage && damageTimer <= 0f)
+        if (!hasDealtDamage)
         {
-            enemy.PerformAttack();
-            hasDealtDamage = true;
+            damageTimer -= Time.deltaTime;
+
+            // Đủ thời gian vung đòn và chưa gây sát thương trong lượt này -> Đánh!
+            if (damageTimer <= 0f)
+            {
+                float overshoot = -damageTimer;
+                recoveryTimer -= overshoot;
+
+                hasDealtDamage = true;
+                enemy.SetAnimatorSpeed(recoveryAnimSpeed);
+                enemy.PerformAttack();
+                if (stateMachine.CurrentState != this) return;
+            }
+        }
+        else
+        {
+            recoveryTimer -= Time.deltaTime;
         }
 
         // Hết tổng thời gian đòn đánh -> Chuyển sang Cooldown
-        if (attackTimer <= 0f)
+        if (hasDealtDamage && recoveryTimer <= 0f)
         {
             stateMachine.ChangeState(enemy.CooldownState);
         }
@@ -51,10 +64,7 @@ public class EnemyAttackState : EnemyState
     public override void Exit()
     {
         base.Exit();
-
-        if (enemy.Anim.runtimeAnimatorController != null)
-        {
-            enemy.Anim.SetBool("isAttacking", false);
-        }
+        enemy.SetAttackingAnimation(false);
+        enemy.ResetAnimatorSpeed();
     }
 }

@@ -15,7 +15,7 @@ public class EnemyCooldownState : EnemyState
     {
         base.Enter();
 
-        cooldownTimer = enemy.AttackCooldown;
+        cooldownTimer = enemy.GetEffectiveAttackCooldown();
     }
 
     public override void Update()

@@ -2,45 +2,58 @@ using UnityEngine;
 
 public class MovingTrap : Trap
 {
-    [SerializeField] float speed;
-    [SerializeField] float speedRotation;
+    private const float WaypointReachThresholdSqr = 0.25f * 0.25f;
 
-    [SerializeField] Transform[] movingPoint;
+    [SerializeField] private float speed;
+    [SerializeField] private float speedRotation;
+    [SerializeField] private Transform[] movingPoint;
 
-    private int i;
+    private int currentPointIndex;
 
-    protected override void Start()
+    protected override void ResetTrapState()
     {
-        base.Start();
+        base.ResetTrapState();
+
+        if (!gameObject.activeSelf || !HasValidWaypoints())
+        {
+            return;
+        }
+
+        currentPointIndex = 0;
         transform.position = movingPoint[0].position;
+        transform.localRotation = Quaternion.identity;
     }
 
     private void Update()
     {
-        transform.position = Vector3.MoveTowards(transform.position, movingPoint[i].position, speed * Time.deltaTime);
-        if (Vector2.Distance(transform.position, movingPoint[i].position) < 0.25f)
-        {
-            i++;
+        if (!HasValidWaypoints()) return;
 
-            if (i >= movingPoint.Length)
+        Transform targetPoint = movingPoint[currentPointIndex];
+        if (targetPoint == null) return;
+
+        Vector3 targetPos = targetPoint.position;
+        transform.position = Vector3.MoveTowards(transform.position, targetPos, speed * Time.deltaTime);
+
+        if ((transform.position - targetPos).sqrMagnitude < WaypointReachThresholdSqr)
+        {
+            currentPointIndex++;
+            if (currentPointIndex >= movingPoint.Length)
             {
-                i = 0;
+                currentPointIndex = 0;
+            }
+            targetPoint = movingPoint[currentPointIndex];
+            if (targetPoint != null)
+            {
+                targetPos = targetPoint.position;
             }
         }
 
-        if (transform.position.x > movingPoint[i].position.x)
-        {
-            transform.Rotate(new Vector3(0, 0, speedRotation * Time.deltaTime));
-        }
-        else
-        {
-            transform.Rotate(new Vector3(0, 0, -speedRotation * Time.deltaTime));
-        }
+        float rotationStep = (transform.position.x > targetPos.x ? 1f : -1f) * speedRotation * Time.deltaTime;
+        transform.Rotate(0f, 0f, rotationStep);
     }
 
-    protected override void OnTriggerEnter2D(Collider2D collision)
+    private bool HasValidWaypoints()
     {
-        base.OnTriggerEnter2D(collision);
+        return movingPoint != null && movingPoint.Length > 0 && movingPoint[0] != null;
     }
-    
 }

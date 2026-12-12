@@ -1,34 +1,25 @@
-using System.Collections;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
+/// <summary>
+/// Thực thi thuần tuý hình học kỹ năng Trượt (Slide): thu nhỏ / khôi phục CapsuleCollider2D,
+/// kiểm tra trần chắn phía trên đầu và tính toán vận tốc trượt.
+/// Vòng đời thời gian trượt và chuyển đổi trạng thái do PlayerSlideState điều phối.
+/// </summary>
 [RequireComponent(typeof(CapsuleCollider2D))]
 public class PlayerSlide : MonoBehaviour
 {
     #region Fields & Properties
-    private static readonly int IsSlidingHash = Animator.StringToHash("isSliding");
-
     [Header("Slide Information")]
     [SerializeField] private float slideSpeed = 20f;
+    [Tooltip("Hệ số nhân tốc độ trượt tối thiểu so với tốc độ chạy hiện tại (giữ cú lướt luôn nhanh hơn chạy kể cả khi đạt maxSpeed)")]
+    [SerializeField, Min(1f)] private float minSlideSpeedMultiplier = 1.2f;
     [SerializeField] private float slideCounter = 0.3f;
     [SerializeField] private bool isSliding;
     [SerializeField] private LayerMask whatIsGround;
 
-    [Header("Input Information")]
-    [SerializeField] private InputAction slideAction;
-    [Tooltip("Kéo thả Action SwipeDelta vào đây")]
-    public InputActionReference swipeAction;
-    [Tooltip("Độ dài vuốt tối thiểu để kích hoạt trượt (lọc nhiễu)")]
-    public float swipeThreshold = 24f;
-
     private CapsuleCollider2D body;
-    private Rigidbody2D rb;
-    private Animator anim;
-    private Player player;
-    private PlayerJump playerJump;
-    private PlayerLedgeClimb playerLedgeClimb;
 
-    // Các thông số hình học được tính sẵn 1 lần (Cache)
+    // Các thông số hình học được tính sẵn 1 lần (Cache - Zero GC Alloc)
     private Vector2 originalSize;
     private Vector2 originalOffset;
     private Vector2 slideSize;
@@ -36,120 +27,74 @@ public class PlayerSlide : MonoBehaviour
     private Vector2 ceilingBoxOffset;
     private Vector2 ceilingBoxSize;
 
-    // Cache bộ đếm thời gian Coroutine để tránh cấp phát bộ nhớ (Zero GC Alloc)
-    private WaitForSeconds slideWait;
-    private float cachedSlideCounter;
-    private Coroutine slideCoroutine;
-
-    private Vector2 pointerDownPos;
-    private bool isPointerHeld;
-
     public bool IsSliding => isSliding;
-    public float SlideSpeed => slideSpeed;
+    public float SlideDuration => slideCounter;
     #endregion
 
     #region Unity Lifecycle
     private void Awake()
     {
         body = GetComponent<CapsuleCollider2D>();
-        rb = GetComponent<Rigidbody2D>();
-        anim = GetComponent<Animator>();
-        player = GetComponent<Player>();
-        playerJump = GetComponent<PlayerJump>();
-        playerLedgeClimb = GetComponent<PlayerLedgeClimb>();
 
-        if (whatIsGround.value == 0 && playerJump != null)
+        if (whatIsGround.value == 0 && TryGetComponent(out PlayerJump playerJump))
         {
             whatIsGround = playerJump.whatIsGround;
         }
 
         CacheColliderGeometry();
-
-        cachedSlideCounter = slideCounter;
-        slideWait = new WaitForSeconds(slideCounter);
-
-        if (slideAction == null || slideAction.bindings.Count == 0)
-        {
-            slideAction = new InputAction("Slide", InputActionType.Button);
-            slideAction.AddBinding("<Keyboard>/downArrow");
-            slideAction.AddBinding("<Keyboard>/s");
-        }
-    }
-
-    private void OnEnable()
-    {
-        slideAction?.Enable();
-        if (swipeAction != null && swipeAction.action != null)
-        {
-            swipeAction.action.Enable();
-            swipeAction.action.performed += OnSwipe;
-        }
     }
 
     private void OnDisable()
     {
-        slideAction?.Disable();
-        if (swipeAction != null && swipeAction.action != null)
-        {
-            swipeAction.action.performed -= OnSwipe;
-            swipeAction.action.Disable();
-        }
-    }
-
-    private void Update()
-    {
-        CheckSlideInput();
+        ForceEndSlide();
     }
     #endregion
 
-    #region Input Handling
-    private void CheckSlideInput()
+    #region Slide Execution & Geometry
+    public float GetSlideSpeed(float currentMoveSpeed)
     {
-        if (slideAction != null && slideAction.WasPressedThisFrame())
-        {
-            TriggerSlide();
-            return;
-        }
-
-        CheckSwipeInput();
+        return Mathf.Max(slideSpeed, currentMoveSpeed * minSlideSpeedMultiplier);
     }
 
-    private void CheckSwipeInput()
+    public void BeginSlide()
     {
-        Pointer pointer = Pointer.current;
-        if (pointer == null) return;
+        if (isSliding || body == null) return;
 
-        if (pointer.press.wasPressedThisFrame)
+        isSliding = true;
+        body.offset = slideOffset;
+        body.size = slideSize;
+    }
+
+    /// <summary>
+    /// Thử đứng dậy kết thúc trượt. Trả về false nếu phía trên đầu đang bị trần thấp chắn.
+    /// </summary>
+    public bool TryEndSlide()
+    {
+        if (!isSliding) return true;
+        if (CeilingDetected()) return false;
+
+        ForceEndSlide();
+        return true;
+    }
+
+    public void ForceEndSlide()
+    {
+        if (!isSliding) return;
+
+        isSliding = false;
+        if (body != null)
         {
-            pointerDownPos = pointer.position.ReadValue();
-            isPointerHeld = true;
-        }
-        else if (pointer.press.wasReleasedThisFrame)
-        {
-            isPointerHeld = false;
-        }
-        else if (isPointerHeld)
-        {
-            Vector2 currentPos = pointer.position.ReadValue();
-            if (currentPos.y - pointerDownPos.y < -swipeThreshold)
-            {
-                TriggerSlide();
-                isPointerHeld = false;
-            }
+            body.size = originalSize;
+            body.offset = originalOffset;
         }
     }
 
-    private void OnSwipe(InputAction.CallbackContext context)
+    public bool CeilingDetected()
     {
-        Vector2 delta = context.ReadValue<Vector2>();
-        if (delta.y < -swipeThreshold)
-        {
-            TriggerSlide();
-        }
+        Vector2 checkCenter = (Vector2)transform.position + ceilingBoxOffset;
+        return Physics2D.OverlapBox(checkCenter, ceilingBoxSize, 0f, whatIsGround) != null;
     }
-    #endregion
 
-    #region Slide Mechanics & Geometry
     private void CacheColliderGeometry()
     {
         originalSize = body.size;
@@ -162,83 +107,6 @@ public class PlayerSlide : MonoBehaviour
         // Hộp kiểm tra trần nhà bao phủ toàn bộ nửa thân trên khi đứng dậy
         ceilingBoxOffset = new Vector2(originalOffset.x, originalOffset.y + (originalSize.y * 0.25f));
         ceilingBoxSize = new Vector2(originalSize.x * 0.9f, originalSize.y * 0.5f);
-    }
-
-    public void TriggerSlide()
-    {
-        if (isSliding) return;
-        if (player != null && (!player.IsRunBegun || player.WallDetected)) return;
-        if (playerLedgeClimb != null && playerLedgeClimb.IsClimbing) return;
-
-        bool inAir = playerJump != null
-            ? !playerJump.IsGrounded
-            : (rb != null && Mathf.Abs(rb.linearVelocity.y) > 0.1f);
-
-        if (!inAir)
-        {
-            slideCoroutine = StartCoroutine(PerformSlide());
-        }
-    }
-
-    public bool TryCancelSlide()
-    {
-        if (!isSliding) return true;
-        if (CeilingDetected()) return false;
-
-        if (slideCoroutine != null)
-        {
-            StopCoroutine(slideCoroutine);
-            slideCoroutine = null;
-        }
-
-        EndSlide();
-        return true;
-    }
-
-    private IEnumerator PerformSlide()
-    {
-        isSliding = true;
-        body.offset = slideOffset;
-        body.size = slideSize;
-
-        if (anim != null)
-        {
-            anim.SetBool(IsSlidingHash, true);
-        }
-
-        if (!Mathf.Approximately(cachedSlideCounter, slideCounter))
-        {
-            cachedSlideCounter = slideCounter;
-            slideWait = new WaitForSeconds(slideCounter);
-        }
-
-        yield return slideWait;
-
-        while (CeilingDetected())
-        {
-            yield return null;
-        }
-
-        EndSlide();
-        slideCoroutine = null;
-    }
-
-    private void EndSlide()
-    {
-        isSliding = false;
-        body.size = originalSize;
-        body.offset = originalOffset;
-
-        if (anim != null)
-        {
-            anim.SetBool(IsSlidingHash, false);
-        }
-    }
-
-    private bool CeilingDetected()
-    {
-        Vector2 checkCenter = (Vector2)transform.position + ceilingBoxOffset;
-        return Physics2D.OverlapBox(checkCenter, ceilingBoxSize, 0f, whatIsGround);
     }
     #endregion
 

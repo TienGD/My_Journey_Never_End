@@ -1,120 +1,110 @@
 using UnityEngine;
-using UnityEngine.InputSystem;
-using UnityEngine.Serialization;
 
+/// <summary>
+/// Thực thi thuần tuý kỹ năng Nhảy / Nhảy đôi và kiểm tra tiếp đất (Ground Check).
+/// Không tự đọc Input, không phụ thuộc Player/Animator/Slide/Climb — có thể tái sử dụng độc lập.
+/// </summary>
+[RequireComponent(typeof(Rigidbody2D), typeof(CapsuleCollider2D))]
 public class PlayerJump : MonoBehaviour
 {
     #region Fields & Properties
-    private static readonly int IsGroundedHash = Animator.StringToHash("isGrounded");
-    private static readonly int YVelocityHash = Animator.StringToHash("yVelocity");
-
     [SerializeField] private float jumpForce = 20f;
 
     [Header("Collision Info")]
-    [SerializeField] private float groundCheckDistance;
-    [SerializeField] private InputAction jumpAction;
-
-    [FormerlySerializedAs("checkRunning")]
-    [SerializeField] private Player player;
-
+    [SerializeField] private float groundCheckDistance = 0.11f;
     [SerializeField] private bool isGrounded;
     public LayerMask whatIsGround;
 
     private bool canDoubleJump;
     private Rigidbody2D rb;
     private CapsuleCollider2D col;
-    private Animator anim;
-    private PlayerSlide playerSlide;
-    private PlayerLedgeClimb playerLedgeClimb;
+    private PlayerDropPlatform dropPlatform;
 
     public bool IsGrounded => isGrounded;
+    public bool CanDoubleJump => canDoubleJump;
+    public float VerticalVelocity => rb != null ? rb.linearVelocity.y : 0f;
     #endregion
 
     #region Unity Lifecycle
-    private void Start()
+    private void Awake()
     {
         rb = GetComponent<Rigidbody2D>();
-        player = GetComponent<Player>();
-        playerSlide = GetComponent<PlayerSlide>();
-        playerLedgeClimb = GetComponent<PlayerLedgeClimb>();
-        anim = GetComponent<Animator>();
         col = GetComponent<CapsuleCollider2D>();
-    }
-
-    private void OnEnable()
-    {
-        jumpAction?.Enable();
-    }
-
-    private void OnDisable()
-    {
-        jumpAction?.Disable();
-    }
-
-    private void Update()
-    {
-        CheckCollision();
-        CheckInput();
-        UpdateAnimator();
+        dropPlatform = GetComponent<PlayerDropPlatform>();
     }
     #endregion
 
-    #region Ground Check & Jump Logic
-    private float GetGroundRayDistance()
+    #region Ground Check & Jump Execution
+    /// <summary>
+    /// Cập nhật trạng thái chạm đất và làm mới lượt nhảy đôi. Được gọi bởi bộ điều phối trước khi Tick FSM.
+    /// </summary>
+    public void CheckGround()
     {
-        if (groundCheckDistance > 0f)
+        if (rb == null || col == null) return;
+
+        // 1. Đang bay lên (nhảy xuyên qua nền từ dưới lên) -> chắc chắn chưa chạm đất
+        if (rb.linearVelocity.y > 0.1f)
         {
-            return groundCheckDistance;
+            isGrounded = false;
+            return;
         }
 
-        CapsuleCollider2D capsule = col != null ? col : GetComponent<CapsuleCollider2D>();
-        return capsule != null ? Mathf.Max((capsule.size.y * 0.5f) + 0.05f, 0.5f) : 0.5f;
-    }
+        // 2. Lấy vị trí ngay dưới đáy chân Collider (nâng nhẹ lên 0.05f ở mắt cá chân)
+        Vector2 feetPos = new Vector2(col.bounds.center.x, col.bounds.min.y + 0.05f);
 
-    private void CheckCollision()
-    {
-        float distance = GetGroundRayDistance();
-        isGrounded = Physics2D.Raycast(transform.position, Vector2.down, distance, whatIsGround);
-    }
+        // 3. Bắn tia từ chân xuống đất
+        RaycastHit2D hit = Physics2D.Raycast(feetPos, Vector2.down, groundCheckDistance + 0.05f, whatIsGround);
 
-    private void CheckInput()
-    {
-        if (jumpAction == null || !jumpAction.WasPressedThisFrame()) return;
-        if (player == null || !player.IsRunBegun || player.WallDetected) return;
-        if (playerSlide != null && playerSlide.IsSliding) return;
-        if (playerLedgeClimb != null && playerLedgeClimb.IsClimbing) return;
+        // Bỏ qua nếu tia chạm trúng mảnh nền One-Way mà nhân vật vừa rớt xuyên qua
+        if (hit.collider != null && dropPlatform != null && dropPlatform.IsIgnoringPlatform(hit.collider))
+        {
+            isGrounded = false;
+            return;
+        }
 
-        Jump();
-    }
-
-    private void Jump()
-    {
+        // hit.distance > 0f: chỉ tính khi tia bắn từ TRÊN mặt nền xuống (bỏ qua khi chân đang chìm giữa nền)
+        isGrounded = hit.collider != null && hit.distance > 0f;
         if (isGrounded)
         {
             canDoubleJump = true;
-            rb.linearVelocity = new Vector2(rb.linearVelocity.x, jumpForce);
         }
-        else if (canDoubleJump)
+    }
+
+    /// <summary>
+    /// Thực hiện nhảy đất hoặc nhảy đôi nếu còn lượt. Trả về true nếu đã bật nhảy.
+    /// </summary>
+    public bool TryJump()
+    {
+        if (rb == null) return false;
+
+        if (isGrounded)
+        {
+            canDoubleJump = true;
+            isGrounded = false;
+            rb.linearVelocity = new Vector2(rb.linearVelocity.x, jumpForce);
+            return true;
+        }
+
+        if (canDoubleJump)
         {
             canDoubleJump = false;
             rb.linearVelocity = new Vector2(rb.linearVelocity.x, jumpForce);
+            return true;
         }
+
+        return false;
     }
     #endregion
 
-    #region Animation & Gizmos
-    private void UpdateAnimator()
-    {
-        if (anim == null) return;
-
-        anim.SetBool(IsGroundedHash, isGrounded);
-        anim.SetFloat(YVelocityHash, rb.linearVelocity.y);
-    }
-
+    #region Gizmos
     private void OnDrawGizmos()
     {
+        CapsuleCollider2D capsule = col != null ? col : GetComponent<CapsuleCollider2D>();
+        if (capsule == null) return;
+
+        Vector2 feetPos = new Vector2(capsule.bounds.center.x, capsule.bounds.min.y + 0.05f);
         Gizmos.color = Color.red;
-        Gizmos.DrawRay(transform.position, Vector2.down * GetGroundRayDistance());
+        Gizmos.DrawRay(feetPos, Vector2.down * (groundCheckDistance + 0.05f));
     }
     #endregion
 }
