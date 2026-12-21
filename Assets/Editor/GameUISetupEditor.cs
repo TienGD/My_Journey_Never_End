@@ -21,6 +21,7 @@ public static class GameUISetupEditor
     private const string BorderHealSpritePath = "Assets/Sprites/Background/BoỏrderHeal.png";
     private const string HealSlotSpritePath = "Assets/Sprites/Background/Heal.png";
     private const string CoinSpritePath = "Assets/Sprites/Coin.png";
+    private const string PixelFontPath = "Assets/Fonts/RushPixel.ttf";
     private const float UiPixelScale = 4f;
 
     [MenuItem("Tools/UI/Setup Simple Play & Replay Canvas")]
@@ -30,11 +31,13 @@ public static class GameUISetupEditor
 
         ConfigurePixelUiSprite(BorderHealSpritePath);
         ConfigurePixelUiSprite(HealSlotSpritePath);
+        ConfigurePixelFont(PixelFontPath);
         AssetDatabase.Refresh();
 
         Sprite borderSprite = LoadFirstSprite(BorderHealSpritePath);
         Sprite healSprite = LoadFirstSprite(HealSlotSpritePath);
         Sprite coinSprite = LoadFirstSprite(CoinSpritePath);
+        Font pixelFont = AssetDatabase.LoadAssetAtPath<Font>(PixelFontPath);
 
         GameObject existing = GameObject.Find(CanvasName);
         if (existing != null)
@@ -42,13 +45,14 @@ public static class GameUISetupEditor
             Undo.DestroyObjectImmediate(existing);
         }
 
-        // Lấy tài nguyên UI mặc định có sẵn của Unity
+        // Lấy tài nguyên UI mặc định có sẵn của Unity & ưu tiên toàn bộ dùng font pixel RushPixel
         Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
         Font defaultFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         if (defaultFont == null)
         {
             defaultFont = Font.CreateDynamicFontFromOSFont("Arial", 32);
         }
+        Font uiFont = pixelFont != null ? pixelFont : defaultFont;
 
         // 1. Tạo Canvas gốc (Screen Space - Overlay, Scale With Screen Size 1920x1080)
         GameObject canvasObj = new GameObject(CanvasName, typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster), typeof(GameUIManager));
@@ -68,47 +72,50 @@ public static class GameUISetupEditor
         PlayerHealthBarUI healthBarUI = CreateHealthBarHud(canvasObj.transform, borderSprite, healSprite);
 
         // 2b. Tạo GameStatsHUD (Điểm cộng dồn ở chính giữa trên cùng + Số xu & biểu tượng đồng xu ở góc phải trên cùng)
-        GameHudStatsUI hudStatsUI = CreateStatsHud(canvasObj.transform, uiSprite, coinSprite, defaultFont);
+        GameHudStatsUI hudStatsUI = CreateStatsHud(canvasObj.transform, uiSprite, coinSprite, uiFont);
 
-        // 3. Tạo PlayPanel + PlayButton (đơn giản, không che khuất nhân vật)
+        // 3. Tạo PlayPanel + Tên game RUSH FOR TOMOROW (font pixel, màu lá BigTree) + PlayButton
         GameObject playPanel = CreateFullScreenPanel("PlayPanel", canvasObj.transform, new Color(0f, 0f, 0f, 0.25f));
+        CreateGameTitle(playPanel.transform, uiFont);
         Button playButton = CreateStyledButton(
             "PlayButton",
             playPanel.transform,
             "PLAY",
-            new Vector2(0f, 60f),
+            new Vector2(0f, 10f),
             new Vector2(320f, 96f),
             new Color(0.16f, 0.68f, 0.35f, 0.96f),
             uiSprite,
-            defaultFont);
+            uiFont);
 
         // 3b. Tạo GuidePanel (bảng hướng dẫn nút bấm hiện khi nhấn PLAY, bấm OK để vào game)
-        GameObject guidePanel = CreateGuidePanel(canvasObj.transform, uiSprite, defaultFont, out Button guideOkButton);
+        GameObject guidePanel = CreateGuidePanel(canvasObj.transform, uiSprite, uiFont, out Button guideOkButton);
         guidePanel.SetActive(false);
 
         // 4. Tạo ReplayPanel + Game Over Text + Thống kê Score/Coins + ReplayButton
         GameObject replayPanel = CreateFullScreenPanel("ReplayPanel", canvasObj.transform, new Color(0f, 0f, 0f, 0.45f));
-        CreateStyledText(
+        Text gameOverText = CreateStyledText(
             "GameOverText",
             replayPanel.transform,
             "GAME OVER",
-            64,
-            FontStyle.Bold,
+            52,
+            FontStyle.Normal,
             new Vector2(0f, 175f),
-            new Vector2(640f, 100f),
+            new Vector2(760f, 100f),
             new Color(1f, 0.92f, 0.78f, 1f),
-            defaultFont);
+            uiFont);
+        gameOverText.horizontalOverflow = HorizontalWrapMode.Overflow;
 
         Text replayStatsText = CreateStyledText(
             "ReplayStatsText",
             replayPanel.transform,
             "SCORE: 0    |    COINS: 0",
-            36,
-            FontStyle.Bold,
+            24,
+            FontStyle.Normal,
             new Vector2(0f, 95f),
-            new Vector2(760f, 64f),
+            new Vector2(960f, 64f),
             new Color(1f, 0.88f, 0.42f, 1f),
-            defaultFont);
+            uiFont);
+        replayStatsText.horizontalOverflow = HorizontalWrapMode.Overflow;
         replayStatsText.raycastTarget = false;
 
         Button replayButton = CreateStyledButton(
@@ -116,10 +123,10 @@ public static class GameUISetupEditor
             replayPanel.transform,
             "REPLAY",
             new Vector2(0f, -10f),
-            new Vector2(340f, 96f),
+            new Vector2(360f, 96f),
             new Color(0.82f, 0.27f, 0.22f, 0.96f),
             uiSprite,
-            defaultFont);
+            uiFont);
         replayPanel.SetActive(false);
 
         // 5. Dòng nhắc nhấn Space khi sẵn sàng chạy
@@ -127,12 +134,13 @@ public static class GameUISetupEditor
             "PressSpaceHint",
             canvasObj.transform,
             "PRESS SPACE TO RUN",
-            36,
-            FontStyle.Bold,
+            28,
+            FontStyle.Normal,
             new Vector2(0f, -260f),
-            new Vector2(700f, 70f),
+            new Vector2(840f, 70f),
             new Color(1f, 1f, 1f, 0.92f),
-            defaultFont);
+            uiFont);
+        hintText.horizontalOverflow = HorizontalWrapMode.Overflow;
         hintText.gameObject.SetActive(false);
 
         // 6. Gán reference vào GameUIManager
@@ -172,7 +180,7 @@ public static class GameUISetupEditor
         cardRt.anchorMin = new Vector2(0.5f, 0.5f);
         cardRt.anchorMax = new Vector2(0.5f, 0.5f);
         cardRt.anchoredPosition = Vector2.zero;
-        cardRt.sizeDelta = new Vector2(860f, 640f);
+        cardRt.sizeDelta = new Vector2(1060f, 640f);
 
         Image cardImg = card.GetComponent<Image>();
         if (uiSprite != null)
@@ -187,16 +195,17 @@ public static class GameUISetupEditor
         cardOutline.effectDistance = new Vector2(4f, -4f);
 
         // Tiêu đề
-        CreateStyledText(
+        Text guideTitle = CreateStyledText(
             "GuideTitle",
             card.transform,
             "HOW TO PLAY",
-            52,
-            FontStyle.Bold,
+            38,
+            FontStyle.Normal,
             new Vector2(0f, 240f),
-            new Vector2(720f, 80f),
+            new Vector2(920f, 80f),
             new Color(1f, 0.88f, 0.42f, 1f),
             font);
+        guideTitle.horizontalOverflow = HorizontalWrapMode.Overflow;
 
         // Đường kẻ phân cách
         GameObject divider = new GameObject("Divider", typeof(RectTransform), typeof(Image));
@@ -205,7 +214,7 @@ public static class GameUISetupEditor
         divRt.anchorMin = new Vector2(0.5f, 0.5f);
         divRt.anchorMax = new Vector2(0.5f, 0.5f);
         divRt.anchoredPosition = new Vector2(0f, 185f);
-        divRt.sizeDelta = new Vector2(720f, 4f);
+        divRt.sizeDelta = new Vector2(920f, 4f);
         divider.GetComponent<Image>().color = new Color(1f, 0.88f, 0.42f, 0.4f);
 
         // 4 dòng hướng dẫn phím bấm khớp 100% với PlayerInputHandler
@@ -261,7 +270,7 @@ public static class GameUISetupEditor
         rowRt.anchorMin = new Vector2(0.5f, 0.5f);
         rowRt.anchorMax = new Vector2(0.5f, 0.5f);
         rowRt.anchoredPosition = new Vector2(0f, posY);
-        rowRt.sizeDelta = new Vector2(740f, 68f);
+        rowRt.sizeDelta = new Vector2(940f, 68f);
 
         // Ô phím bấm (badge)
         GameObject badge = new GameObject("KeyBadge", typeof(RectTransform), typeof(Image), typeof(Outline));
@@ -272,7 +281,7 @@ public static class GameUISetupEditor
         badgeRt.anchorMax = new Vector2(0f, 0.5f);
         badgeRt.pivot = new Vector2(0f, 0.5f);
         badgeRt.anchoredPosition = new Vector2(0f, 0f);
-        badgeRt.sizeDelta = new Vector2(200f, 58f);
+        badgeRt.sizeDelta = new Vector2(220f, 58f);
 
         Image badgeImg = badge.GetComponent<Image>();
         if (uiSprite != null)
@@ -290,8 +299,8 @@ public static class GameUISetupEditor
             "KeyText",
             badge.transform,
             keyLabel,
-            28,
-            FontStyle.Bold,
+            20,
+            FontStyle.Normal,
             Vector2.zero,
             badgeRt.sizeDelta,
             new Color(1f, 0.92f, 0.55f, 1f),
@@ -308,17 +317,17 @@ public static class GameUISetupEditor
             "DescText",
             row.transform,
             description,
-            30,
+            18,
             FontStyle.Normal,
-            new Vector2(228f, 0f),
-            new Vector2(510f, 60f),
+            new Vector2(248f, 0f),
+            new Vector2(692f, 60f),
             new Color(0.94f, 0.96f, 1f, 1f),
             font);
         RectTransform descRt = descTxt.GetComponent<RectTransform>();
         descRt.anchorMin = new Vector2(0f, 0.5f);
         descRt.anchorMax = new Vector2(0f, 0.5f);
         descRt.pivot = new Vector2(0f, 0.5f);
-        descRt.anchoredPosition = new Vector2(228f, 0f);
+        descRt.anchoredPosition = new Vector2(248f, 0f);
         descTxt.alignment = TextAnchor.MiddleLeft;
         descTxt.raycastTarget = false;
     }
@@ -432,7 +441,7 @@ public static class GameUISetupEditor
         scorePanelRt.anchorMax = new Vector2(0.5f, 1f);
         scorePanelRt.pivot = new Vector2(0.5f, 1f);
         scorePanelRt.anchoredPosition = new Vector2(0f, -24f);
-        scorePanelRt.sizeDelta = new Vector2(320f, 96f);
+        scorePanelRt.sizeDelta = new Vector2(340f, 96f);
 
         Image scoreBg = scorePanel.GetComponent<Image>();
         if (uiSprite != null)
@@ -451,10 +460,10 @@ public static class GameUISetupEditor
             "ScoreLabel",
             scorePanel.transform,
             "SCORE",
-            20,
-            FontStyle.Bold,
+            18,
+            FontStyle.Normal,
             new Vector2(0f, 26f),
-            new Vector2(280f, 28f),
+            new Vector2(300f, 28f),
             new Color(1f, 0.88f, 0.42f, 0.95f),
             font);
         scoreLabel.raycastTarget = false;
@@ -463,12 +472,13 @@ public static class GameUISetupEditor
             "ScoreValueText",
             scorePanel.transform,
             "0",
-            44,
-            FontStyle.Bold,
+            32,
+            FontStyle.Normal,
             new Vector2(0f, -14f),
-            new Vector2(296f, 54f),
+            new Vector2(316f, 52f),
             Color.white,
             font);
+        scoreValueText.horizontalOverflow = HorizontalWrapMode.Overflow;
         scoreValueText.raycastTarget = false;
 
         // 2. Số xu tích lũy + biểu tượng đồng xu ở GÓC TRÊN BÊN PHẢI
@@ -480,7 +490,7 @@ public static class GameUISetupEditor
         coinPanelRt.anchorMax = new Vector2(1f, 1f);
         coinPanelRt.pivot = new Vector2(1f, 1f);
         coinPanelRt.anchoredPosition = new Vector2(-36f, -24f);
-        coinPanelRt.sizeDelta = new Vector2(248f, 84f);
+        coinPanelRt.sizeDelta = new Vector2(280f, 84f);
 
         Image coinBg = coinPanel.GetComponent<Image>();
         if (uiSprite != null)
@@ -516,8 +526,8 @@ public static class GameUISetupEditor
             "CoinValueText",
             coinPanel.transform,
             "0",
-            42,
-            FontStyle.Bold,
+            28,
+            FontStyle.Normal,
             Vector2.zero,
             Vector2.zero,
             new Color(1f, 0.90f, 0.40f, 1f),
@@ -526,8 +536,9 @@ public static class GameUISetupEditor
         coinTextRt.anchorMin = new Vector2(0f, 0f);
         coinTextRt.anchorMax = new Vector2(1f, 1f);
         coinTextRt.offsetMin = new Vector2(82f, 0f);
-        coinTextRt.offsetMax = new Vector2(-22f, 0f);
+        coinTextRt.offsetMax = new Vector2(-20f, 0f);
         coinValueText.alignment = TextAnchor.MiddleRight;
+        coinValueText.horizontalOverflow = HorizontalWrapMode.Overflow;
         coinValueText.raycastTarget = false;
 
         // Mặc định ẩn cho đến khi bấm Space bắt đầu chạy
@@ -541,6 +552,62 @@ public static class GameUISetupEditor
         statsSo.ApplyModifiedPropertiesWithoutUndo();
 
         return statsUI;
+    }
+
+    private static void CreateGameTitle(Transform playPanelTransform, Font pixelFont)
+    {
+        GameObject titleObj = new GameObject("GameTitleText", typeof(RectTransform), typeof(Text), typeof(Outline), typeof(Shadow));
+        titleObj.transform.SetParent(playPanelTransform, false);
+
+        RectTransform rt = titleObj.GetComponent<RectTransform>();
+        rt.anchorMin = new Vector2(0.5f, 0.5f);
+        rt.anchorMax = new Vector2(0.5f, 0.5f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.anchoredPosition = new Vector2(0f, 220f);
+        rt.sizeDelta = new Vector2(1760f, 160f);
+
+        // Màu lấy trực tiếp từ tán lá BigTree.png (#BF004F), viền lá đậm (#4A0022), đổ bóng thân cây (#210063)
+        Text txt = titleObj.GetComponent<Text>();
+        txt.text = "RUSH FOR TOMOROW";
+        txt.font = pixelFont;
+        txt.fontSize = 84;
+        txt.fontStyle = FontStyle.Normal;
+        txt.alignment = TextAnchor.MiddleCenter;
+        txt.horizontalOverflow = HorizontalWrapMode.Overflow;
+        txt.verticalOverflow = VerticalWrapMode.Overflow;
+        txt.color = new Color32(191, 0, 79, 255);
+        txt.raycastTarget = false;
+
+        Outline outline = titleObj.GetComponent<Outline>();
+        outline.effectColor = new Color32(74, 0, 34, 255);
+        outline.effectDistance = new Vector2(4f, -4f);
+
+        Shadow shadow = titleObj.GetComponent<Shadow>();
+        shadow.effectColor = new Color32(33, 0, 99, 235);
+        shadow.effectDistance = new Vector2(8f, -9f);
+    }
+
+    private static void ConfigurePixelFont(string assetPath)
+    {
+        TrueTypeFontImporter importer = AssetImporter.GetAtPath(assetPath) as TrueTypeFontImporter;
+        if (importer == null) return;
+
+        bool changed = false;
+        if (importer.fontRenderingMode != FontRenderingMode.HintedRaster)
+        {
+            importer.fontRenderingMode = FontRenderingMode.HintedRaster;
+            changed = true;
+        }
+        if (importer.fontTextureCase != FontTextureCase.Dynamic)
+        {
+            importer.fontTextureCase = FontTextureCase.Dynamic;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            importer.SaveAndReimport();
+        }
     }
 
     private static void ConfigurePixelUiSprite(string assetPath)
@@ -664,8 +731,8 @@ public static class GameUISetupEditor
             "Text",
             btnObj.transform,
             label,
-            40,
-            FontStyle.Bold,
+            32,
+            FontStyle.Normal,
             Vector2.zero,
             size,
             Color.white,
