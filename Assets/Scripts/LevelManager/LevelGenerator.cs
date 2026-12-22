@@ -10,6 +10,7 @@ public class LevelGenerator : MonoBehaviour
     private sealed class PooledPart
     {
         public int PrefabIndex;
+        public bool IsBossPart;
         public GameObject GameObject;
         public Transform Root;
         public Transform StartPoint;
@@ -60,13 +61,38 @@ public class LevelGenerator : MonoBehaviour
 
     [Tooltip("Khoảng đệm mặt đất cứng tối thiểu ở cả bên trái & phải điểm hồi sinh để đảm bảo không gần mép vực.")]
     [SerializeField, Min(0.5f)] private float respawnEdgeSafetyMargin = 1.5f;
+
+    [Header("Boss Spawn & Distance Tracking")]
+    [Tooltip("Danh sách riêng chỉ chứa các LevelPart của Boss.")]
+    [SerializeField] private List<Transform> bossLevelParts = new List<Transform>();
+
+    [Tooltip("Khoảng cách tối đa (units) trước khi bắt buộc spawn ngẫu nhiên 1 màn Boss.")]
+    [SerializeField, Min(50f)] private float maxDistanceBeforeBoss = 500f;
+
+    [Tooltip("Nếu bật, sau mỗi khoảng maxDistanceBeforeBoss sẽ tiếp tục xuất hiện Boss.")]
+    [SerializeField] private bool repeatBoss = true;
+
+    [Header("Debug")]
+    [SerializeField] private bool enableDistanceDebugLog = true;
+
+    [Tooltip("Khoảng thời gian (giây) giữa mỗi lần in Debug.Log khoảng cách.")]
+    [SerializeField, Min(0.2f)] private float debugLogInterval = 1f;
+
+    [SerializeField] private int countDistance;
     #endregion
 
     #region Runtime State
     private Queue<PooledPart>[] partPools;
+    private Queue<PooledPart>[] bossPartPools;
+
     private readonly Queue<PooledPart> activeParts = new Queue<PooledPart>();
     private readonly List<int> validPartIndices = new List<int>();
     private readonly List<int> shuffleBag = new List<int>();
+
+    private readonly List<int> validBossIndices = new List<int>();
+    private readonly List<int> bossShuffleBag = new List<int>();
+    private int lastSpawnedBossIndex = -1;
+
     private readonly Collider2D[] respawnHazardHits = new Collider2D[16];
     private ContactFilter2D respawnHazardFilter;
 
@@ -75,11 +101,19 @@ public class LevelGenerator : MonoBehaviour
     private PlayerLedgeClimb playerLedgeClimb;
     private float baseSpawnY;
     private int lastSpawnedPartIndex = -1;
+
+    private float startWorldX;
+    private float accumulatedOriginShift;
+    private float nextBossDistance;
+    private bool bossSpawnedForMilestone;
+    private float nextDebugLogTime;
     #endregion
 
     #region Properties
     public float FurthestGeneratedX => nextPartPosition.x;
     public bool HasActiveParts => activeParts.Count > 0;
+    public float CurrentDistance =>
+        Mathf.Max(0f, (player != null ? player.position.x : 0f) + accumulatedOriginShift - startWorldX);
 
     /// <summary>
     /// Tìm StartPoint an toàn của mảnh LevelPart hiện tại đang chứa toạ độ playerX (hoặc mảnh gần nhất phía sau).
@@ -324,6 +358,13 @@ public class LevelGenerator : MonoBehaviour
         // Lấp đầy phía sau điểm xuất phát đầu trận và toàn bộ tầm nhìn phía trước ngay ở frame khởi tạo
         if (player != null)
         {
+            startWorldX = player.position.x;
+            accumulatedOriginShift = 0f;
+            nextBossDistance = maxDistanceBeforeBoss;
+            bossSpawnedForMilestone = false;
+            countDistance = 0;
+            nextDebugLogTime = 0f;
+
             EnsureBehindStartCoverage();
             GeneratePlatformsAhead();
         }
@@ -342,8 +383,21 @@ public class LevelGenerator : MonoBehaviour
         if (player == null) return;
 
         CheckFloatingOrigin();
+        UpdateDistanceAndDebugLog();
         DeleteOldPlatforms();
         GeneratePlatformsAhead();
+    }
+
+    private void UpdateDistanceAndDebugLog()
+    {
+        float dist = CurrentDistance;
+        countDistance = Mathf.FloorToInt(dist);
+
+        if (enableDistanceDebugLog && Time.time >= nextDebugLogTime)
+        {
+            nextDebugLogTime = Time.time + debugLogInterval;
+            Debug.Log($"[LevelGenerator] Khoảng cách hiện tại: {dist:F1} / {nextBossDistance:F1} units | Số màn Boss trong list: {validBossIndices.Count}");
+        }
     }
     #endregion
 
@@ -356,40 +410,65 @@ public class LevelGenerator : MonoBehaviour
 
     private void InitializePools()
     {
-        if (levelPart == null || levelPart.Length == 0)
-        {
-            partPools = Array.Empty<Queue<PooledPart>>();
-            return;
-        }
-
         GameObject containerObj = new GameObject("PooledLevelParts");
         containerObj.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
         poolContainer = containerObj.transform;
 
-        partPools = new Queue<PooledPart>[levelPart.Length];
-        validPartIndices.Clear();
-
-        for (int i = 0; i < levelPart.Length; i++)
+        // 1. Khởi tạo Pool cho các màn thường
+        if (levelPart == null || levelPart.Length == 0)
         {
-            partPools[i] = new Queue<PooledPart>(initialPoolCopiesPerPart);
-            if (levelPart[i] == null) continue;
+            partPools = Array.Empty<Queue<PooledPart>>();
+        }
+        else
+        {
+            partPools = new Queue<PooledPart>[levelPart.Length];
+            validPartIndices.Clear();
 
-            validPartIndices.Add(i);
-
-            for (int copy = 0; copy < initialPoolCopiesPerPart; copy++)
+            for (int i = 0; i < levelPart.Length; i++)
             {
-                PooledPart created = CreatePooledInstance(i);
+                partPools[i] = new Queue<PooledPart>(initialPoolCopiesPerPart);
+                if (levelPart[i] == null) continue;
+
+                validPartIndices.Add(i);
+
+                for (int copy = 0; copy < initialPoolCopiesPerPart; copy++)
+                {
+                    PooledPart created = CreatePooledInstance(levelPart[i], i, false);
+                    created.GameObject.SetActive(false);
+                    partPools[i].Enqueue(created);
+                }
+            }
+        }
+
+        // 2. Khởi tạo Pool riêng cho các màn Boss (mỗi màn tạo sẵn 1 bản sao cho tiết kiệm RAM)
+        if (bossLevelParts == null || bossLevelParts.Count == 0)
+        {
+            bossPartPools = Array.Empty<Queue<PooledPart>>();
+        }
+        else
+        {
+            bossPartPools = new Queue<PooledPart>[bossLevelParts.Count];
+            validBossIndices.Clear();
+
+            for (int i = 0; i < bossLevelParts.Count; i++)
+            {
+                bossPartPools[i] = new Queue<PooledPart>(1);
+                if (bossLevelParts[i] == null) continue;
+
+                validBossIndices.Add(i);
+
+                PooledPart created = CreatePooledInstance(bossLevelParts[i], i, true);
                 created.GameObject.SetActive(false);
-                partPools[i].Enqueue(created);
+                bossPartPools[i].Enqueue(created);
             }
         }
 
         RefillShuffleBag();
+        RefillBossShuffleBag();
     }
 
-    private PooledPart CreatePooledInstance(int prefabIndex)
+    private PooledPart CreatePooledInstance(Transform prefab, int prefabIndex, bool isBossPart)
     {
-        Transform prefab = levelPart[prefabIndex];
         Transform instanceRoot = Instantiate(prefab, Vector3.zero, Quaternion.identity, poolContainer);
 
         Transform startPoint = null;
@@ -404,13 +483,12 @@ public class LevelGenerator : MonoBehaviour
         if (startPoint == null) startPoint = instanceRoot.Find("StartPoint");
         if (endPoint == null) endPoint = instanceRoot.Find("EndPoint");
 
-        // Loại bỏ chính các IPoolable nằm trong Coin con do CoinGenerator tự quản lý?
-        // Coin.OnSpawnFromPool đã tự bỏ qua nếu managedByCoinGenerator == true, nên gọi chung rất an toàn & nhanh.
         IPoolable[] poolables = instanceRoot.GetComponentsInChildren<IPoolable>(true);
 
         return new PooledPart
         {
             PrefabIndex = prefabIndex,
+            IsBossPart = isBossPart,
             GameObject = instanceRoot.gameObject,
             Root = instanceRoot,
             StartPoint = startPoint,
@@ -419,16 +497,16 @@ public class LevelGenerator : MonoBehaviour
         };
     }
 
-    private PooledPart GetFromPool(int prefabIndex)
+    private PooledPart GetFromPool(int prefabIndex, bool isBossPart)
     {
-        Queue<PooledPart> pool = partPools[prefabIndex];
+        Queue<PooledPart> pool = isBossPart ? bossPartPools[prefabIndex] : partPools[prefabIndex];
         if (pool.Count > 0)
         {
             return pool.Dequeue();
         }
 
-        // Tự động mở rộng Pool nếu distanceToSpawn quá lớn cần nhiều bản sao cùng lúc
-        return CreatePooledInstance(prefabIndex);
+        Transform prefab = isBossPart ? bossLevelParts[prefabIndex] : levelPart[prefabIndex];
+        return CreatePooledInstance(prefab, prefabIndex, isBossPart);
     }
 
     private void ReturnToPool(PooledPart part)
@@ -437,7 +515,15 @@ public class LevelGenerator : MonoBehaviour
 
         part.IsLeadInPart = false;
         part.GameObject.SetActive(false);
-        partPools[part.PrefabIndex].Enqueue(part);
+
+        if (part.IsBossPart)
+        {
+            bossPartPools[part.PrefabIndex].Enqueue(part);
+        }
+        else
+        {
+            partPools[part.PrefabIndex].Enqueue(part);
+        }
     }
 
     /// <summary>
@@ -455,7 +541,7 @@ public class LevelGenerator : MonoBehaviour
         int prefabIndex = GetNextPartIndex();
         if (prefabIndex < 0) return;
 
-        PooledPart leadPart = GetFromPool(prefabIndex);
+        PooledPart leadPart = GetFromPool(prefabIndex, false);
         float endLocalX = leadPart.EndPoint != null
             ? leadPart.EndPoint.localPosition.x * leadPart.Root.localScale.x
             : 20f;
@@ -514,12 +600,49 @@ public class LevelGenerator : MonoBehaviour
             (shuffleBag[topIndex], shuffleBag[swapWith]) = (shuffleBag[swapWith], shuffleBag[topIndex]);
         }
     }
+
+    private int GetNextBossPartIndex()
+    {
+        if (validBossIndices.Count == 0) return -1;
+        if (validBossIndices.Count == 1) return validBossIndices[0];
+
+        if (bossShuffleBag.Count == 0)
+        {
+            RefillBossShuffleBag();
+        }
+
+        int lastIdx = bossShuffleBag.Count - 1;
+        int chosen = bossShuffleBag[lastIdx];
+        bossShuffleBag.RemoveAt(lastIdx);
+
+        lastSpawnedBossIndex = chosen;
+        return chosen;
+    }
+
+    private void RefillBossShuffleBag()
+    {
+        bossShuffleBag.Clear();
+        bossShuffleBag.AddRange(validBossIndices);
+
+        for (int i = bossShuffleBag.Count - 1; i > 0; i--)
+        {
+            int swapIndex = UnityEngine.Random.Range(0, i + 1);
+            (bossShuffleBag[i], bossShuffleBag[swapIndex]) = (bossShuffleBag[swapIndex], bossShuffleBag[i]);
+        }
+
+        int topIndex = bossShuffleBag.Count - 1;
+        if (bossShuffleBag.Count > 1 && bossShuffleBag[topIndex] == lastSpawnedBossIndex)
+        {
+            int swapWith = UnityEngine.Random.Range(0, topIndex);
+            (bossShuffleBag[topIndex], bossShuffleBag[swapWith]) = (bossShuffleBag[swapWith], bossShuffleBag[topIndex]);
+        }
+    }
     #endregion
 
     #region Spawn & Despawn Logic (1D Signed X-Axis)
     private void GeneratePlatformsAhead()
     {
-        if (validPartIndices.Count == 0) return;
+        if (validPartIndices.Count == 0 && validBossIndices.Count == 0) return;
 
         int spawnedThisFrame = 0;
         while (nextPartPosition.x - player.position.x < distanceToSpawn && spawnedThisFrame < MaxSpawnsPerFrame)
@@ -534,10 +657,37 @@ public class LevelGenerator : MonoBehaviour
 
     private bool SpawnSinglePlatform()
     {
-        int prefabIndex = GetNextPartIndex();
+        float upcomingSpawnDistance = nextPartPosition.x + accumulatedOriginShift - startWorldX;
+        bool shouldSpawnBoss = validBossIndices.Count > 0
+            && !bossSpawnedForMilestone
+            && upcomingSpawnDistance >= nextBossDistance;
+
+        int prefabIndex;
+        bool isBossPart = false;
+
+        if (shouldSpawnBoss)
+        {
+            prefabIndex = GetNextBossPartIndex();
+            isBossPart = true;
+            Debug.Log($"[LevelGenerator] Đạt mốc {upcomingSpawnDistance:F1} units -> SPAWN BOSS: {bossLevelParts[prefabIndex].name}");
+
+            if (repeatBoss)
+            {
+                nextBossDistance += maxDistanceBeforeBoss;
+            }
+            else
+            {
+                bossSpawnedForMilestone = true;
+            }
+        }
+        else
+        {
+            prefabIndex = GetNextPartIndex();
+        }
+
         if (prefabIndex < 0) return false;
 
-        PooledPart part = GetFromPool(prefabIndex);
+        PooledPart part = GetFromPool(prefabIndex, isBossPart);
 
         // Dùng localPosition.x để không bị ảnh hưởng bởi toạ độ gốc lưu trong file Prefab
         float startLocalX = part.StartPoint != null
@@ -646,6 +796,8 @@ public class LevelGenerator : MonoBehaviour
         }
 
         float shiftAmount = Mathf.Floor(player.position.x / floatingOriginThreshold) * floatingOriginThreshold;
+        accumulatedOriginShift += shiftAmount;
+
         float deltaX = -shiftAmount;
         Vector3 deltaVec = new Vector3(deltaX, 0f, 0f);
 
