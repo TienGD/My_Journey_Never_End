@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3b558ad414d66c7418685c4627f3a311, type: 3}
+  m_Name: AirSlash
+  m_EditorClassIdentifier: Assembly-CSharp::AttackData
+  animStateName: Arm_Slash1
+  damage: 1
+  knockback: {x: 7, y: 3.5}
+  windupDuration: 0.16666667
+  activeDuration: 0.15
+  recoveryDuration: 0.045
+  hitboxOffset: {x: 0.35, y: 0.2}
+  hitboxSize: {x: 2.8, y: 2.3}
+  compensateRunSpeed: 1
+  allowInAir: 1
+  nextCombo: {fileID: 0}
+  comboInputWindow: 0.2

@@ -1,0 +1,11 @@
+﻿[02:14:06.634] Entered Play Mode showcase test.
+[02:14:06.972] Saved 1920x1080: 01_Title_Menu.png
+[02:14:07.085] Saved 1920x1080: 02_HowToPlay_Guide.png
+[02:14:07.106] Run started at X=8.94, State=Run
+[02:14:08.952] Saved 1920x1080: 03_Core_Running_HUD.png
+[02:14:10.255] Saved 1920x1080: 05_Slide_Action.png
+[02:14:11.101] Saved 1920x1080: 04_Sword_Slash_Combat.png
+[02:14:12.197] Saved 1920x1080: 06_DoubleJump_Action.png
+[02:14:12.987] Saved 1920x1080: 07_Light_Teleport_VFX.png
+[02:14:13.893] Light Respawn verified: HP 4->3, CamY 14.53->14.54, RespawnX=4.00
+[02:14:13.893] SUMMARY: Score=184, Coins=8, HP=3, EnemiesHit=1, Shots(Run=True, Slash=True, Slide=True, Jump=True, Light=True)
